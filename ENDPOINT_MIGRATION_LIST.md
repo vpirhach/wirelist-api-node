@@ -6,8 +6,9 @@ This document lists all endpoints from the Java backend that need to be migrated
 
 | Status | Count |
 |--------|-------|
-| ✅ Implemented | 19 |
-| ❌ Not Implemented | 16 |
+| ✅ Implemented | 22 |
+| ❌ Not Implemented | 12 |
+| ⏭️ Skipped (unused) | 1 |
 | **Total** | **35** |
 
 ---
@@ -69,12 +70,12 @@ This document lists all endpoints from the Java backend that need to be migrated
 
 | # | Method | Endpoint | Java | Node.js | Priority | Notes |
 |---|--------|----------|------|---------|----------|-------|
-| 1 | GET | `/units` | ✅ | ❌ TODO | 🔴 High | All unit codes |
-| 2 | GET | `/panels` | ✅ | ❌ TODO | 🔴 High | All panel codes |
-| 3 | GET | `/units/:unitCode/panels` | ✅ | ❌ TODO | 🟠 Medium | Panels by unit |
-| 4 | GET | `/wires` | ✅ | ❌ TODO | 🟡 Low | Wires by unit+panel |
+| 1 | GET | `/units` | ✅ | ✅ Done | - | All unit codes |
+| 2 | GET | `/panels` | ✅ | ✅ Done | - | All panel codes |
+| 3 | GET | `/units/:unitCode/panels` | ✅ | ✅ Done | - | Panels by unit |
+| 4 | GET | `/wires` | ✅ | ❌ Skip | 🟡 Low | Not used by frontend |
 
-**Unit Panel Status:** ❌ **0% Complete** (0/4)
+**Unit Panel Status:** ✅ **100% Complete** (3/3 used endpoints)
 
 ---
 
