@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Wire } from '@prisma/client';
 import { WireResponseDto } from './wire-response.dto';
 import { PaginatedResponseDto, PageResponseDto } from '../../../common/dto/pagination.dto';
+import { WireWithPendingUpdates } from '../wires.service';
 
 /**
  * Paginated Wire Response DTO
@@ -13,8 +13,13 @@ export class PaginatedWireResponseDto extends PageResponseDto<WireResponseDto> {
 
   /**
    * Create from service response with automatic mapping
+   * Includes pending change requests for each wire
    */
-  static fromPaginatedResponse(result: PaginatedResponseDto<Wire>): PaginatedWireResponseDto {
-    return PageResponseDto.from(result, WireResponseDto.fromEntity) as PaginatedWireResponseDto;
+  static fromPaginatedResponse(
+    result: PaginatedResponseDto<WireWithPendingUpdates>,
+  ): PaginatedWireResponseDto {
+    return PageResponseDto.from(result, (wire) =>
+      WireResponseDto.fromEntity(wire, wire.pendingChangeRequests),
+    ) as PaginatedWireResponseDto;
   }
 }

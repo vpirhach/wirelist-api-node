@@ -4,6 +4,7 @@ import { PrismaModule } from './common/prisma/prisma.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { WiresModule } from './modules/wires/wires.module';
 import { UnitPanelsModule } from './modules/unit-panels/unit-panels.module';
+import { ChangeRequestsModule } from './modules/change-requests/change-requests.module';
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import { UnitPanelsModule } from './modules/unit-panels/unit-panels.module';
     AuthModule,
     WiresModule,
     UnitPanelsModule,
+    ChangeRequestsModule,
   ],
 })
 export class AppModule {}

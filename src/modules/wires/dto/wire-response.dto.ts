@@ -1,5 +1,32 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Wire } from '@prisma/client';
+import { Wire, WireChangeRequest, User, ChangeRequestStatus } from '@prisma/client';
+import { FieldChange } from '../../change-requests/dto/create-change-request.dto';
+
+/**
+ * Represents a change request update for a wire (pending or approved)
+ */
+export class WireUpdateDto {
+  @ApiProperty()
+  id: string;
+
+  @ApiProperty()
+  updatedDate: string;
+
+  @ApiProperty({ enum: ChangeRequestStatus, description: 'Status of the change request' })
+  status: ChangeRequestStatus;
+
+  @ApiProperty({ description: 'Changes with old and new values' })
+  changes: Record<string, FieldChange>;
+
+  @ApiPropertyOptional()
+  authorId?: string;
+
+  @ApiPropertyOptional()
+  authorName?: string;
+
+  @ApiPropertyOptional({ description: 'Review comment from the approver/decliner' })
+  reviewComment?: string;
+}
 
 export class WireResponseDto {
   @ApiProperty()
@@ -74,7 +101,16 @@ export class WireResponseDto {
   @ApiProperty()
   updatedAt: Date;
 
-  static fromEntity(wire: Wire): WireResponseDto {
+  @ApiPropertyOptional({
+    type: [WireUpdateDto],
+    description: 'Change requests for this wire (pending or approved)',
+  })
+  updates?: WireUpdateDto[];
+
+  static fromEntity(
+    wire: Wire,
+    changeRequests?: (WireChangeRequest & { author?: User })[],
+  ): WireResponseDto {
     return {
       id: wire.id.toString(),
       fromDestination: wire.fromDestination,
@@ -100,6 +136,17 @@ export class WireResponseDto {
       network: wire.network ?? undefined,
       createdAt: wire.createdAt || new Date(),
       updatedAt: wire.updatedAt || new Date(),
+      updates: changeRequests?.map((cr) => ({
+        id: cr.id.toString(),
+        updatedDate: cr.createdAt.toISOString(),
+        status: cr.status,
+        changes: (cr.changes as unknown as Record<string, FieldChange>) || {},
+        authorId: cr.authorId?.toString(),
+        authorName: cr.author
+          ? `${cr.author.firstName || ''} ${cr.author.lastName || ''}`.trim()
+          : undefined,
+        reviewComment: cr.reviewComment ?? undefined,
+      })),
     };
   }
 }

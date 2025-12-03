@@ -43,16 +43,18 @@ model Wire {
 }
 
 model User {
-  id              BigInt            @id @default(autoincrement())
-  username        String            @unique(map: "idx_username") @db.VarChar(50)
-  password        String            @db.VarChar(255)
-  role            UserRole          @default(USER)
-  isActive        Boolean           @default(true) @map("is_active")
-  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamp(6)
-  updatedAt       DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamp(6)
-  firstName       String?           @map("first_name") @db.VarChar(100)
-  lastName        String?           @map("last_name") @db.VarChar(100)
-  wireslist_audit wireslist_audit[]
+  id                     BigInt              @id @default(autoincrement())
+  username               String              @unique(map: "idx_username") @db.VarChar(50)
+  password               String              @db.VarChar(255)
+  role                   UserRole            @default(USER)
+  isActive               Boolean             @default(true) @map("is_active")
+  createdAt              DateTime            @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt              DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamp(6)
+  firstName              String?             @map("first_name") @db.VarChar(100)
+  lastName               String?             @map("last_name") @db.VarChar(100)
+  wireslist_audit        wireslist_audit[]
+  changeRequestsAuthored WireChangeRequest[] @relation("ChangeRequestAuthor")
+  changeRequestsReviewed WireChangeRequest[] @relation("ChangeRequestReviewer")
 
   @@index([isActive], map: "idx_users_active")
   @@index([firstName], map: "idx_users_first_name")
@@ -76,6 +78,77 @@ model flyway_schema_history {
   success        Boolean
 
   @@index([success], map: "flyway_schema_history_s_idx")
+}
+
+enum ChangeRequestType {
+  CREATE
+  UPDATE
+  DELETE
+}
+
+enum ChangeRequestStatus {
+  PENDING
+  APPROVED
+  DECLINED
+  REJECTED
+}
+
+/// Change requests for wire modifications that require approval
+model WireChangeRequest {
+  id          BigInt            @id @default(autoincrement())
+  wireId      BigInt?           @map("wire_id") // NULL if creating new wire
+  requestType ChangeRequestType @map("request_type")
+
+  // Proposed wire data (snapshot of new values)
+  fromDestination String?   @map("from_destination") @db.VarChar(100)
+  toDestination   String?   @map("to_destination") @db.VarChar(100)
+  wireCodeId      Int?      @map("wire_code_id") @db.SmallInt
+  colorId         Int?      @map("color_id") @db.SmallInt
+  ioTypeId        String?   @map("io_type_id") @db.VarChar(255)
+  sub             Int?      @db.SmallInt
+  word            Int?      @db.SmallInt
+  bits            Int?      @db.SmallInt
+  power           String?   @db.VarChar(255)
+  origin          String?   @db.VarChar(255)
+  wireNumber      String?   @map("wire_number") @db.VarChar(255)
+  hwModelsId      Int?      @map("hw_models_id") @db.SmallInt
+  remarks         String?   @db.VarChar(255)
+  noteCode        String?   @map("note_code") @db.VarChar(255)
+  changeNumber    String?   @map("change_number") @db.VarChar(255)
+  changeDate      DateTime? @map("change_date") @db.Date
+  hwAddress       String?   @map("hw_address") @db.VarChar(255)
+  coord           String?   @db.VarChar(255)
+  decommissioned  String?   @db.VarChar(255)
+  ped             String?   @db.VarChar(255)
+  network         String?   @db.VarChar(255)
+
+  // JSON field to store changes with old and new values
+  // Format: { "fieldName": { "oldValue": "...", "newValue": "..." } }
+  changes Json? @db.Json
+
+  // Batch grouping - requests created together share the same batchId
+  batchId String? @map("batch_id") @db.VarChar(36) // UUID for grouping batch requests
+
+  // Request metadata
+  status   ChangeRequestStatus @default(PENDING)
+  authorId BigInt              @map("author_id")
+  author   User                @relation("ChangeRequestAuthor", fields: [authorId], references: [id])
+
+  // Review info
+  reviewerId    BigInt?   @map("reviewer_id")
+  reviewer      User?     @relation("ChangeRequestReviewer", fields: [reviewerId], references: [id])
+  reviewComment String?   @map("review_comment") @db.Text
+  reviewedAt    DateTime? @map("reviewed_at") @db.Timestamp(6)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamp(6)
+
+  @@index([authorId], map: "idx_change_request_author")
+  @@index([status], map: "idx_change_request_status")
+  @@index([wireId], map: "idx_change_request_wire")
+  @@index([createdAt], map: "idx_change_request_created")
+  @@index([batchId], map: "idx_change_request_batch")
+  @@map("wire_change_requests")
 }
 
 /// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments

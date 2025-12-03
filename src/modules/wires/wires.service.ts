@@ -1,12 +1,20 @@
 import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { Wire, User } from '@prisma/client';
+import { Wire, User, WireChangeRequest, ChangeRequestStatus } from '@prisma/client';
 import { PaginatedResponseDto } from '../../common/dto/pagination.dto';
 import { GetWiresDto } from './dto/get-wires.dto';
 import { CreateWireDto } from './dto/create-wire.dto';
 import { UpdateWireDto } from './dto/update-wire.dto';
 import { SearchWiresDto } from './dto/search-wires.dto';
 import { UnitSummaryDto } from './dto/unit-summary.dto';
+import { isCommand, executeCommand } from '../../common/utils/command-parser';
+
+/**
+ * Extended wire type that includes pending change requests
+ */
+export type WireWithPendingUpdates = Wire & {
+  pendingChangeRequests?: (WireChangeRequest & { author: User })[];
+};
 
 @Injectable()
 export class WiresService {
@@ -16,33 +24,32 @@ export class WiresService {
 
   /**
    * Get all wires with pagination and optional filters
+   * Includes pending change requests for each wire
    */
-  async findAll(dto: GetWiresDto): Promise<PaginatedResponseDto<Wire>> {
+  async findAll(dto: GetWiresDto): Promise<PaginatedResponseDto<WireWithPendingUpdates>> {
     const { page = 0, size = 30, unit, panel } = dto;
     const skip = page * size;
 
     // Build where clause based on filters
-    const where: any = {};
+    const conditions: any[] = [];
 
+    // Unit filter: fromDestination starts with unit code
     if (unit) {
-      where.fromDestination = { startsWith: unit, mode: 'insensitive' };
+      conditions.push({ fromDestination: { startsWith: unit, mode: 'insensitive' } });
     }
 
+    // Panel filter: fromDestination or toDestination contains panel code
     if (panel) {
-      const panelCondition = { contains: panel, mode: 'insensitive' };
-      if (where.OR) {
-        // Combine with existing OR condition
-        where.AND = [
-          { OR: where.OR },
-          {
-            OR: [{ fromDestination: panelCondition }, { toDestination: panelCondition }],
-          },
-        ];
-        delete where.OR;
-      } else {
-        where.OR = [{ fromDestination: panelCondition }, { toDestination: panelCondition }];
-      }
+      conditions.push({
+        OR: [
+          { fromDestination: { contains: panel, mode: 'insensitive' } },
+          { toDestination: { contains: panel, mode: 'insensitive' } },
+        ],
+      });
     }
+
+    // Combine all conditions with AND
+    const where = conditions.length > 0 ? { AND: conditions } : {};
 
     // Execute query with pagination
     const [wires, total] = await Promise.all([
@@ -55,7 +62,35 @@ export class WiresService {
       this.prisma.wire.count({ where }),
     ]);
 
-    return new PaginatedResponseDto(wires, total, page, size);
+    // Fetch pending and approved change requests for these wires
+    const wireIds = wires.map((w) => w.id);
+    const changeRequests = await this.prisma.wireChangeRequest.findMany({
+      where: {
+        wireId: { in: wireIds },
+        status: { in: [ChangeRequestStatus.PENDING, ChangeRequestStatus.APPROVED] },
+      },
+      include: { author: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // Group change requests by wireId
+    const changeRequestsByWireId = new Map<bigint, (WireChangeRequest & { author: User })[]>();
+    for (const cr of changeRequests) {
+      if (cr.wireId) {
+        if (!changeRequestsByWireId.has(cr.wireId)) {
+          changeRequestsByWireId.set(cr.wireId, []);
+        }
+        changeRequestsByWireId.get(cr.wireId)!.push(cr);
+      }
+    }
+
+    // Merge wires with their change requests
+    const wiresWithUpdates: WireWithPendingUpdates[] = wires.map((wire) => ({
+      ...wire,
+      pendingChangeRequests: changeRequestsByWireId.get(wire.id) || [],
+    }));
+
+    return new PaginatedResponseDto(wiresWithUpdates, total, page, size);
   }
 
   /**
@@ -196,42 +231,76 @@ export class WiresService {
   }
 
   /**
-   * Search wires by keyword
+   * Search wires by keyword or command
+   * Supports commands like: /address sub word bits
+   * Includes pending change requests for each wire
    */
-  async search(dto: SearchWiresDto): Promise<PaginatedResponseDto<Wire>> {
+  async search(dto: SearchWiresDto): Promise<PaginatedResponseDto<WireWithPendingUpdates>> {
     const { keyword, unit, page = 0, size = 10 } = dto;
     const skip = page * size;
 
-    // Build search conditions
-    const searchConditions = [
-      { fromDestination: { contains: keyword, mode: 'insensitive' as const } },
-      { toDestination: { contains: keyword, mode: 'insensitive' as const } },
-      { remarks: { contains: keyword, mode: 'insensitive' as const } },
-      { wireNumber: { contains: keyword, mode: 'insensitive' as const } },
-      { noteCode: { contains: keyword, mode: 'insensitive' as const } },
-      { hwAddress: { contains: keyword, mode: 'insensitive' as const } },
-      { ioTypeId: { contains: keyword, mode: 'insensitive' as const } },
-      { power: { contains: keyword, mode: 'insensitive' as const } },
-      { origin: { contains: keyword, mode: 'insensitive' as const } },
-      { network: { contains: keyword, mode: 'insensitive' as const } },
-    ];
+    let where: any = {};
 
-    const where: any = {
-      OR: searchConditions,
-    };
+    // Check if keyword is a command (starts with '/')
+    if (isCommand(keyword)) {
+      const commandResult = executeCommand(keyword);
 
-    // Add unit filter if provided
-    if (unit) {
-      where.AND = [
-        { OR: searchConditions },
-        {
-          OR: [
-            { fromDestination: { startsWith: unit, mode: 'insensitive' } },
-            { toDestination: { startsWith: unit, mode: 'insensitive' } },
-          ],
-        },
+      if (commandResult?.type === 'address') {
+        // Build address search conditions
+        const conditions: any[] = [];
+
+        if (commandResult.sub !== undefined) {
+          conditions.push({ sub: commandResult.sub });
+        }
+        if (commandResult.word !== undefined) {
+          conditions.push({ word: commandResult.word });
+        }
+        if (commandResult.bits !== undefined) {
+          conditions.push({ bits: commandResult.bits });
+        }
+
+        // Add unit filter if provided
+        if (unit) {
+          conditions.push({
+            OR: { fromDestination: { startsWith: unit, mode: 'insensitive' } },
+          });
+        }
+
+        where = conditions.length > 0 ? { AND: conditions } : {};
+
+        this.logger.debug(
+          `Address command search: sub=${commandResult.sub}, word=${commandResult.word}, bits=${commandResult.bits}`,
+        );
+      }
+      // Future commands can be added here
+    } else {
+      // Regular keyword search
+      const searchConditions = [
+        { fromDestination: { contains: keyword, mode: 'insensitive' as const } },
+        { toDestination: { contains: keyword, mode: 'insensitive' as const } },
+        { remarks: { contains: keyword, mode: 'insensitive' as const } },
+        { wireNumber: { contains: keyword, mode: 'insensitive' as const } },
+        { noteCode: { contains: keyword, mode: 'insensitive' as const } },
+        { hwAddress: { contains: keyword, mode: 'insensitive' as const } },
+        { ioTypeId: { contains: keyword, mode: 'insensitive' as const } },
+        { power: { contains: keyword, mode: 'insensitive' as const } },
+        { origin: { contains: keyword, mode: 'insensitive' as const } },
+        { network: { contains: keyword, mode: 'insensitive' as const } },
       ];
-      delete where.OR;
+
+      where = { OR: searchConditions };
+
+      // Add unit filter if provided
+      if (unit) {
+        where = {
+          AND: [
+            { OR: searchConditions },
+            {
+              fromDestination: { startsWith: unit, mode: 'insensitive' },
+            },
+          ],
+        };
+      }
     }
 
     const [wires, total] = await Promise.all([
@@ -244,7 +313,35 @@ export class WiresService {
       this.prisma.wire.count({ where }),
     ]);
 
-    return new PaginatedResponseDto(wires, total, page, size);
+    // Fetch pending and approved change requests for these wires
+    const wireIds = wires.map((w) => w.id);
+    const changeRequests = await this.prisma.wireChangeRequest.findMany({
+      where: {
+        wireId: { in: wireIds },
+        status: { in: [ChangeRequestStatus.PENDING, ChangeRequestStatus.APPROVED] },
+      },
+      include: { author: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // Group change requests by wireId
+    const changeRequestsByWireId = new Map<bigint, (WireChangeRequest & { author: User })[]>();
+    for (const cr of changeRequests) {
+      if (cr.wireId) {
+        if (!changeRequestsByWireId.has(cr.wireId)) {
+          changeRequestsByWireId.set(cr.wireId, []);
+        }
+        changeRequestsByWireId.get(cr.wireId)!.push(cr);
+      }
+    }
+
+    // Merge wires with their change requests
+    const wiresWithUpdates: WireWithPendingUpdates[] = wires.map((wire) => ({
+      ...wire,
+      pendingChangeRequests: changeRequestsByWireId.get(wire.id) || [],
+    }));
+
+    return new PaginatedResponseDto(wiresWithUpdates, total, page, size);
   }
 
   /**
