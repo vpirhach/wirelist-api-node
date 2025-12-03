@@ -25,10 +25,7 @@ export class WiresService {
     const where: any = {};
 
     if (unit) {
-      where.OR = [
-        { fromDestination: { startsWith: unit, mode: 'insensitive' } },
-        { toDestination: { startsWith: unit, mode: 'insensitive' } },
-      ];
+      where.fromDestination = { startsWith: unit, mode: 'insensitive' };
     }
 
     if (panel) {
