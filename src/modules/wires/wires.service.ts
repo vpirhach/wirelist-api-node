@@ -1,13 +1,22 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma/prisma.service';
-import { Wire } from '@prisma/client';
+import { Wire, User } from '@prisma/client';
 import { PaginatedResponseDto } from '../../common/dto/pagination.dto';
 import { GetWiresDto } from './dto/get-wires.dto';
+import { CreateWireDto } from './dto/create-wire.dto';
+import { UpdateWireDto } from './dto/update-wire.dto';
+import { SearchWiresDto } from './dto/search-wires.dto';
+import { UnitSummaryDto } from './dto/unit-summary.dto';
 
 @Injectable()
 export class WiresService {
+  private readonly logger = new Logger(WiresService.name);
+
   constructor(private prisma: PrismaService) {}
 
+  /**
+   * Get all wires with pagination and optional filters
+   */
   async findAll(dto: GetWiresDto): Promise<PaginatedResponseDto<Wire>> {
     const { page = 0, size = 30, unit, panel } = dto;
     const skip = page * size;
@@ -52,12 +61,252 @@ export class WiresService {
     return new PaginatedResponseDto(wires, total, page, size);
   }
 
+  /**
+   * Get wire by ID
+   */
   async findOne(id: bigint): Promise<Wire | null> {
     return this.prisma.wire.findUnique({
       where: { id },
     });
   }
 
+  /**
+   * Create a new wire
+   */
+  async create(dto: CreateWireDto, user: User): Promise<Wire> {
+    this.logger.log(`Creating new wire by user: ${user.username}`);
+
+    const wire = await this.prisma.wire.create({
+      data: {
+        fromDestination: dto.fromDestination,
+        toDestination: dto.toDestination,
+        wireCodeId: dto.wireCodeId,
+        colorId: dto.colorId,
+        ioTypeId: dto.ioTypeId,
+        sub: dto.sub,
+        word: dto.word,
+        bits: dto.bits,
+        power: dto.power,
+        origin: dto.origin,
+        wireNumber: dto.wireNumber,
+        hwModelsId: dto.hwModelsId,
+        remarks: dto.remarks,
+        noteCode: dto.noteCode,
+        changeNumber: dto.changeNumber,
+        changeDate: dto.changeDate ? new Date(dto.changeDate) : null,
+        hwAddress: dto.hwAddress,
+        coord: dto.coord,
+        decommissioned: dto.decommissioned,
+        ped: dto.ped,
+        network: dto.network,
+      },
+    });
+
+    // Create audit record
+    await this.createAuditRecord(wire, 'CREATE', user);
+
+    this.logger.log(`Wire created with ID: ${wire.id}`);
+    return wire;
+  }
+
+  /**
+   * Update an existing wire
+   */
+  async update(id: bigint, dto: UpdateWireDto, user: User): Promise<Wire> {
+    this.logger.log(`Updating wire ${id} by user: ${user.username}`);
+
+    // Check if wire exists
+    const existingWire = await this.prisma.wire.findUnique({
+      where: { id },
+    });
+
+    if (!existingWire) {
+      throw new NotFoundException(`Wire with ID ${id} not found`);
+    }
+
+    const wire = await this.prisma.wire.update({
+      where: { id },
+      data: {
+        fromDestination: dto.fromDestination ?? existingWire.fromDestination,
+        toDestination: dto.toDestination ?? existingWire.toDestination,
+        wireCodeId: dto.wireCodeId !== undefined ? dto.wireCodeId : existingWire.wireCodeId,
+        colorId: dto.colorId !== undefined ? dto.colorId : existingWire.colorId,
+        ioTypeId: dto.ioTypeId !== undefined ? dto.ioTypeId : existingWire.ioTypeId,
+        sub: dto.sub !== undefined ? dto.sub : existingWire.sub,
+        word: dto.word !== undefined ? dto.word : existingWire.word,
+        bits: dto.bits !== undefined ? dto.bits : existingWire.bits,
+        power: dto.power !== undefined ? dto.power : existingWire.power,
+        origin: dto.origin !== undefined ? dto.origin : existingWire.origin,
+        wireNumber: dto.wireNumber !== undefined ? dto.wireNumber : existingWire.wireNumber,
+        hwModelsId: dto.hwModelsId !== undefined ? dto.hwModelsId : existingWire.hwModelsId,
+        remarks: dto.remarks !== undefined ? dto.remarks : existingWire.remarks,
+        noteCode: dto.noteCode !== undefined ? dto.noteCode : existingWire.noteCode,
+        changeNumber: dto.changeNumber !== undefined ? dto.changeNumber : existingWire.changeNumber,
+        changeDate:
+          dto.changeDate !== undefined ? new Date(dto.changeDate) : existingWire.changeDate,
+        hwAddress: dto.hwAddress !== undefined ? dto.hwAddress : existingWire.hwAddress,
+        coord: dto.coord !== undefined ? dto.coord : existingWire.coord,
+        decommissioned:
+          dto.decommissioned !== undefined ? dto.decommissioned : existingWire.decommissioned,
+        ped: dto.ped !== undefined ? dto.ped : existingWire.ped,
+        network: dto.network !== undefined ? dto.network : existingWire.network,
+      },
+    });
+
+    // Create audit record
+    await this.createAuditRecord(wire, 'UPDATE', user);
+
+    this.logger.log(`Wire ${id} updated successfully`);
+    return wire;
+  }
+
+  /**
+   * Delete a wire
+   */
+  async delete(id: bigint, user: User): Promise<void> {
+    this.logger.log(`Deleting wire ${id} by user: ${user.username}`);
+
+    // Check if wire exists
+    const existingWire = await this.prisma.wire.findUnique({
+      where: { id },
+    });
+
+    if (!existingWire) {
+      throw new NotFoundException(`Wire with ID ${id} not found`);
+    }
+
+    // Create audit record before deletion
+    await this.createAuditRecord(existingWire, 'DELETE', user);
+
+    await this.prisma.wire.delete({
+      where: { id },
+    });
+
+    this.logger.log(`Wire ${id} deleted successfully`);
+  }
+
+  /**
+   * Delete all wires (Admin/Dev only)
+   */
+  async deleteAll(user: User): Promise<{ deletedCount: number }> {
+    this.logger.warn(`DELETE ALL WIRES requested by user: ${user.username}`);
+
+    const count = await this.prisma.wire.count();
+    await this.prisma.wire.deleteMany({});
+
+    this.logger.warn(`Deleted ${count} wires`);
+    return { deletedCount: count };
+  }
+
+  /**
+   * Search wires by keyword
+   */
+  async search(dto: SearchWiresDto): Promise<PaginatedResponseDto<Wire>> {
+    const { keyword, unit, page = 0, size = 10 } = dto;
+    const skip = page * size;
+
+    // Build search conditions
+    const searchConditions = [
+      { fromDestination: { contains: keyword, mode: 'insensitive' as const } },
+      { toDestination: { contains: keyword, mode: 'insensitive' as const } },
+      { remarks: { contains: keyword, mode: 'insensitive' as const } },
+      { wireNumber: { contains: keyword, mode: 'insensitive' as const } },
+      { noteCode: { contains: keyword, mode: 'insensitive' as const } },
+      { hwAddress: { contains: keyword, mode: 'insensitive' as const } },
+      { ioTypeId: { contains: keyword, mode: 'insensitive' as const } },
+      { power: { contains: keyword, mode: 'insensitive' as const } },
+      { origin: { contains: keyword, mode: 'insensitive' as const } },
+      { network: { contains: keyword, mode: 'insensitive' as const } },
+    ];
+
+    const where: any = {
+      OR: searchConditions,
+    };
+
+    // Add unit filter if provided
+    if (unit) {
+      where.AND = [
+        { OR: searchConditions },
+        {
+          OR: [
+            { fromDestination: { startsWith: unit, mode: 'insensitive' } },
+            { toDestination: { startsWith: unit, mode: 'insensitive' } },
+          ],
+        },
+      ];
+      delete where.OR;
+    }
+
+    const [wires, total] = await Promise.all([
+      this.prisma.wire.findMany({
+        where,
+        skip,
+        take: size,
+        orderBy: [{ fromDestination: 'asc' }, { toDestination: 'asc' }],
+      }),
+      this.prisma.wire.count({ where }),
+    ]);
+
+    return new PaginatedResponseDto(wires, total, page, size);
+  }
+
+  /**
+   * Get unit summary with panel counts
+   */
+  async getUnitSummary(): Promise<UnitSummaryDto[]> {
+    const wires = await this.prisma.wire.findMany({
+      select: {
+        fromDestination: true,
+        toDestination: true,
+      },
+    });
+
+    const unitMap = new Map<string, { count: number; panels: Set<string> }>();
+
+    wires.forEach((wire) => {
+      // Extract unit and panel from destinations
+      const fromParts = wire.fromDestination.split('-');
+      const toParts = wire.toDestination.split('-');
+
+      const fromUnit = fromParts[0];
+      const toUnit = toParts[0];
+      const fromPanel = fromParts.length > 1 ? `${fromParts[0]}-${fromParts[1]}` : fromParts[0];
+      const toPanel = toParts.length > 1 ? `${toParts[0]}-${toParts[1]}` : toParts[0];
+
+      // Add to from unit
+      if (!unitMap.has(fromUnit)) {
+        unitMap.set(fromUnit, { count: 0, panels: new Set() });
+      }
+      const fromData = unitMap.get(fromUnit)!;
+      fromData.count++;
+      fromData.panels.add(fromPanel);
+
+      // Add to to unit if different
+      if (fromUnit !== toUnit) {
+        if (!unitMap.has(toUnit)) {
+          unitMap.set(toUnit, { count: 0, panels: new Set() });
+        }
+        const toData = unitMap.get(toUnit)!;
+        toData.count++;
+        toData.panels.add(toPanel);
+      }
+    });
+
+    // Convert to array and sort
+    const result: UnitSummaryDto[] = Array.from(unitMap.entries())
+      .map(([unit, data]) => ({
+        unit,
+        count: data.count,
+        panels: Array.from(data.panels).sort(),
+      }))
+      .sort((a, b) => a.unit.localeCompare(b.unit));
+
+    return result;
+  }
+
+  /**
+   * Get basic summary statistics
+   */
   async getSummary(): Promise<{
     total: number;
     byUnit: Record<string, number>;
@@ -86,5 +335,45 @@ export class WiresService {
     });
 
     return { total, byUnit };
+  }
+
+  /**
+   * Create audit record for wire operations
+   */
+  private async createAuditRecord(wire: Wire, auditType: string, user: User): Promise<void> {
+    try {
+      await this.prisma.wireslist_audit.create({
+        data: {
+          wire_id: wire.id,
+          from_destination: wire.fromDestination,
+          to_destination: wire.toDestination,
+          wire_code_id: wire.wireCodeId,
+          color_id: wire.colorId,
+          io_type_id: wire.ioTypeId,
+          sub: wire.sub,
+          word: wire.word,
+          bits: wire.bits,
+          power: wire.power,
+          origin: wire.origin,
+          wire_number: wire.wireNumber,
+          hw_models_id: wire.hwModelsId,
+          remarks: wire.remarks,
+          note_code: wire.noteCode,
+          change_number: wire.changeNumber,
+          change_date: wire.changeDate,
+          hw_address: wire.hwAddress,
+          coord: wire.coord,
+          decommissioned: wire.decommissioned,
+          ped: wire.ped,
+          network: wire.network,
+          audit_type: auditType,
+          author_id: user.id,
+        },
+      });
+      this.logger.debug(`Audit record created for wire ${wire.id}: ${auditType}`);
+    } catch (error) {
+      this.logger.error(`Failed to create audit record: ${error}`);
+      // Don't throw - audit failure shouldn't break the main operation
+    }
   }
 }
